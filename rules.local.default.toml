@@ -4,6 +4,8 @@
 [smart_sort]
 # model_path = "~/models/your-model.gguf"  # required for smart sort: any GGUF chat or decision model (e.g. KEV)
 # topics = ["Taxes", "Receipts", "Tuition"]  # decision models only: topics they may pick
+# backend = "apple"  # run python3 setup.py --apple-intelligence first
+# model_path = "~/models/your-model.gguf"  # required for smart sort: any GGUF chat model
 
 # Example: send anything with "cv" or "resume" in its name to a folder.
 # [[rule]]

@@ -65,6 +65,12 @@ record that supersedes or amends the old one.
 | [0032](0032-folder-icon-notifications.md) | Notifications with a folder icon, from our own copy of terminal-notifier | Accepted |
 | [0033](0033-decision-models.md) | Native decision models (KEV) through /v1/systemone, with a fixed topic list | Accepted |
 
+### Apple Intelligence (2026-11-16)
+
+| # | Decision | Status |
+|---|---|---|
+| [0033](0033-apple-intelligence-backend.md) | Optional on-device Foundation Models backend | Accepted; amends 0009 |
+
 ## Template
 
 ```markdown
