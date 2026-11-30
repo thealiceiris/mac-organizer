@@ -606,7 +606,7 @@ def test_load_config_smart_defaults(monkeypatch, tmp_path):
 
     cfg = route.load_config(shipped, None)
     assert cfg.smart.enabled is True
-    assert cfg.smart.threshold == 0.6
+    assert cfg.smart.threshold is None  # the classifier picks per kind of model
     assert cfg.smart.model_path is None
     assert cfg.smart.documents_root == tmp_path / "Documents"
 
@@ -614,9 +614,23 @@ def test_load_config_smart_defaults(monkeypatch, tmp_path):
     local.write_text('[smart_sort]\nmodel_path = "~/m.gguf"\n')
     cfg = route.load_config(shipped, local)
     assert cfg.smart.model_path == Path.home() / "m.gguf"
+    local.write_text('[smart_sort]\nthreshold = 0.5\n')
+    assert route.load_config(shipped, local).smart.threshold == 0.5
 
     missing = route.load_config(shipped, tmp_path / "nope.toml")
     assert missing.smart.model_path is None
+
+
+
+def test_load_config_topics_default_list_or_local(tmp_path):
+    shipped = tmp_path / "rules.toml"
+    shipped.write_text("")
+    assert route.load_config(shipped, None).smart.topics == route.classify.DEFAULT_TOPICS
+    local = tmp_path / "rules.local.toml"
+    local.write_text('[smart_sort]\ntopics = ["Tuition", "Gym"]\n')
+    assert route.load_config(shipped, local).smart.topics == ("Tuition", "Gym")
+    local.write_text('[smart_sort]\ntopics = "Tuition"\n')  # one topic, not its letters
+    assert route.load_config(shipped, local).smart.topics == ("Tuition",)
 
 
 def test_rule_kind_and_regex_parse(tmp_path):

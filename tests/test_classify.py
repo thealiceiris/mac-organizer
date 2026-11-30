@@ -213,6 +213,8 @@ def test_request_never_targets_non_localhost(tmp_path, model, fast):
     assert cmd[cmd.index("--host") + 1] == "127.0.0.1"
     assert cmd[cmd.index("-m") + 1] == str(model)
     assert cmd[cmd.index("-c") + 1] == "8192"
+    # a decision model reads a question and all its options in one physical batch
+    assert cmd[cmd.index("-ub") + 1] == cmd[cmd.index("-b") + 1] == "4096"
     assert int(cmd[cmd.index("--port") + 1]) > 0
     # Thinking models would spend the token budget on reasoning and return no JSON.
     assert cmd[cmd.index("--reasoning") + 1] == "off"
@@ -635,3 +637,131 @@ def test_schema_topic_optional(tmp_path):
     assert "topic" in schema["properties"] and "topic" not in schema["required"]
     assert schema["properties"]["topic"]["maxLength"] == 40
     assert schema["additionalProperties"] is False
+
+
+# ---------------------------------------------------------------- decision models (KEV)
+
+
+def _decision_body(folder_probs: dict, topic_probs: dict | None = None) -> dict:
+    def answer(probs):
+        top = max(probs, key=probs.get)
+        return {"type": "choice", "choice": top, "probabilities": probs, "confidence": 0.5}
+    answers = {"folder": answer(folder_probs)}
+    if topic_probs is not None:
+        answers["topic"] = answer(topic_probs)
+    return {"model": "kev-4b", "answers": answers, "usage": {"input_tokens": 9, "output_tokens": 0}}
+
+
+class FakeDecisionUrlopen(FakeUrlopen):
+    """A llama-server running a native decision model: /v1/models reports "decisions"."""
+
+    def __call__(self, req, timeout=None):
+        url = req.full_url if hasattr(req, "full_url") else req
+        if url.endswith("/v1/models"):
+            self.urls.append(url)
+            self.requests.append(req)
+            return FakeResponse(json.dumps({"data": [{"id": "kev", "architecture": {
+                "input_modalities": ["text"], "output_modalities": ["decisions"]}}]}).encode())
+        return super().__call__(req, timeout)
+
+
+def test_decision_request_asks_folder_and_topic_choices(tmp_path):
+    cands = _cands(tmp_path)
+    req = classify.build_decision_request(
+        "x" * (classify.MAX_SAMPLE_CHARS + 50), cands,
+        [{"file": "a.pdf", "right": "Career", "wrong": "Development"}], ("Taxes", "Car"))
+    folder = req["questions"]["folder"]
+    assert folder["type"] == "choice"
+    assert list(folder["criteria"]) == [c.name for c in cands]
+    assert "cv.pdf" in folder["criteria"]["Career"]
+    assert req["questions"]["topic"]["criteria"] == {"Taxes": None, "Car": None, "Other": None}
+    assert req["state"]["item"].endswith("[truncated]")
+    assert "a.pdf belongs in Career, not Development" in req["state"]["corrections"][0]
+
+
+def test_decision_request_without_corrections_omits_them(tmp_path):
+    req = classify.build_decision_request("cv", _cands(tmp_path), [], ("Taxes",))
+    assert "corrections" not in req["state"]
+
+
+def test_parse_decision_confident_files_into_folder(tmp_path):
+    v = classify.parse_decision(_decision_body({"Career": 0.9, "Development": 0.1},
+                                               {"Taxes": 0.2, "Other": 0.8}),
+                                _cands(tmp_path), 0.6)
+    assert (v.folder, v.confidence, v.topic) == ("Career", 0.9, None)
+    assert "90%" in v.reason
+
+
+def test_parse_decision_below_threshold_is_unsure_with_topic(tmp_path):
+    v = classify.parse_decision(_decision_body({"Career": 0.5, "Development": 0.5},
+                                               {"Taxes": 0.7, "Other": 0.3}),
+                                _cands(tmp_path), 0.6)
+    assert (v.folder, v.confidence, v.topic) == (None, 0.5, "Taxes")
+
+
+@pytest.mark.parametrize("topic_probs", [{"Taxes": 0.2, "Other": 0.8}, {"Taxes": 0.55, "Other": 0.45}, None])
+def test_parse_decision_other_or_weak_topic_gives_no_topic(tmp_path, topic_probs):
+    v = classify.parse_decision(_decision_body({"Career": 0.4, "Development": 0.6 - 1e-9}, topic_probs),
+                                _cands(tmp_path), 0.6)
+    assert v.folder is None and v.topic is None
+
+
+@pytest.mark.parametrize("body", [{}, {"answers": {}}, {"answers": {"folder": {"choice": "Career"}}},
+                                  {"answers": {"folder": {"choice": "Career", "probabilities": {"Career": "hi"}}}},
+                                  {"answers": {"folder": {"choice": "Nowhere", "probabilities": {"Nowhere": 1.0}}}}])
+def test_parse_decision_malformed_or_unknown_is_unsure(tmp_path, body):
+    v = classify.parse_decision(body, _cands(tmp_path), 0.6)
+    assert v.folder is None
+
+
+def test_server_with_decision_model_uses_systemone(tmp_path, model, fast):
+    fake = FakeDecisionUrlopen(chat=_decision_body({"Career": 0.95, "Development": 0.05},
+                                                   {"Taxes": 0.1, "Other": 0.9}))
+    with classify.LlamaServer(model, popen=FakePopen(), urlopen=fake) as srv:
+        v = srv.classify("my cv", _cands(tmp_path), [], 0.6, topics=("Taxes",))
+    assert v.folder == "Career"
+    post = fake.requests[-1]
+    assert post.full_url.endswith("/v1/systemone")
+    assert json.loads(post.data)["questions"]["topic"]["criteria"] == {"Taxes": None, "Other": None}
+    assert all(u.startswith("http://127.0.0.1:") for u in fake.urls)
+
+
+def test_server_with_chat_model_keeps_chat_completions(tmp_path, model, fast):
+    fake = FakeUrlopen(chat=_chat_body({"folder": "Career", "confidence": 0.9, "reason": "cv"}))
+    with classify.LlamaServer(model, popen=FakePopen(), urlopen=fake) as srv:
+        assert srv.classify("my cv", _cands(tmp_path), [], 0.6).folder == "Career"
+    assert fake.requests[-1].full_url.endswith("/v1/chat/completions")
+
+
+CYBER, NLP_ = "Academics/Cyber Security Essentials", "Academics/Natural Language Processing"
+
+
+def test_parse_decision_folds_parent_share_into_its_best_subfolder(tmp_path):
+    probs = {"Academics": 0.35, CYBER: 0.3, NLP_: 0.05, "Career": 0.25, "Development": 0.05}
+    v = classify.parse_decision(_decision_body(probs), _cands(tmp_path), 0.6)
+    assert v.folder == CYBER and v.confidence == pytest.approx(0.65)
+
+
+def test_parse_decision_never_files_into_an_expanded_parent(tmp_path):
+    probs = {"Academics": 0.9, CYBER: 0.02, NLP_: 0.03, "Career": 0.03, "Development": 0.02}
+    v = classify.parse_decision(_decision_body(probs), _cands(tmp_path), 0.6)
+    assert v.folder == NLP_ and v.confidence == pytest.approx(0.93)
+
+
+@pytest.mark.parametrize("fake, expected", [
+    (FakeDecisionUrlopen(chat=_decision_body({"Career": 0.45, "Development": 0.55})), "Development"),
+    (FakeUrlopen(chat=_chat_body({"folder": "Career", "confidence": 0.45, "reason": "r"})), None),
+])
+def test_default_threshold_depends_on_the_kind_of_model(tmp_path, model, fast, fake, expected):
+    with classify.LlamaServer(model, popen=FakePopen(), urlopen=fake) as srv:
+        assert srv.classify("x", _cands(tmp_path), [], None).folder == expected
+
+
+@pytest.mark.parametrize("message", ["Context size has been exceeded.",
+                                     "failed to get embeddings, the question and its options must fit in one batch"])
+def test_decision_item_too_large_is_rejected_not_an_outage(tmp_path, model, fast, message):
+    body = io.BytesIO(json.dumps({"error": {"code": 500, "message": message}}).encode())
+    err = urllib.error.HTTPError("http://127.0.0.1/v1/systemone", 500, "err", {}, body)
+    with classify.LlamaServer(model, popen=FakePopen(), urlopen=FakeDecisionUrlopen(chat=err)) as srv:
+        with pytest.raises(classify.ItemRejected):
+            srv.classify("x", _cands(tmp_path), [], 0.6)

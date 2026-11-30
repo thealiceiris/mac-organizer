@@ -195,7 +195,7 @@ paths and a few documents near its top) and picks the best existing folder. The 
 folders of `~/Documents` (except `Inbox`, `Keys` and `Misc`) plus the folders one level
 inside `~/Documents/Academics` if you have one. **It does not create folders on its own** (it can only
 *suggest* them, see "Setting up your folders"):
-if the model is unsure (confidence below the `threshold`, default 0.6), or no
+if the model is unsure (confidence below the `threshold`, default 0.6, or 0.4 for decision models), or no
 folder fits, the item goes to `~/Documents/Misc` (the rule's `dest`).
 
 Privacy: everything is on-device. `llama-server` is started for each batch,
@@ -230,6 +230,31 @@ MAC_ORGANIZER_LIVE=1 MAC_ORGANIZER_MODEL=~/models/your-model.gguf \
 ```
 
 Smaller models are faster; larger ones are more accurate on ambiguous files.
+
+### Decision models (KEV)
+
+A native decision model such as [KEV](https://huggingface.co/ggml-org/Kev-4B-GGUF)
+also works, with no extra setting: download `Kev-4B-Q4_K_M.gguf` (3 GB) and
+point `setup.py --model` at it. When `llama-server` reports the model as a
+decision model, smart sort asks llama.cpp's `/v1/systemone` endpoint instead of
+chatting: the model returns a probability for every candidate folder in one
+pass. A folder in `expand` passes its share to its best subfolder, and
+`threshold` applies to that probability (not to a confidence the model writes
+about itself). Unset, `threshold` is 0.4 for decision models and 0.6 for chat
+models. Needs a llama.cpp build with `/v1/systemone` (`brew upgrade
+llama.cpp`). ADR 0033 has the measurements behind these defaults.
+
+A decision model cannot write a topic for an unsure item, so it picks one from
+a fixed list (or "Other", which gives no topic). Change the list in
+`rules.local.toml`:
+
+```toml
+[smart_sort]
+topics = ["Taxes", "Receipts", "Tuition", "Internships"]
+```
+
+The default list is in `classify.py` (`DEFAULT_TOPICS`). A topic needs the same
+`threshold` as a folder before it counts toward a suggestion.
 
 ## Duplicates
 
