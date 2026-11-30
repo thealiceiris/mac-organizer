@@ -26,6 +26,9 @@ MAX_REASON = 200
 MAX_TOPIC = 40
 HOST = "127.0.0.1"
 CONTEXT = 8192
+# A decision model (KEV) needs the folder question and all its options in one physical
+# batch; the llama-server default of 512 tokens is too small past ~12 folders.
+BATCH = 4096
 HEALTH_TIMEOUT = 120.0
 POLL_INTERVAL = 0.5
 STOP_TIMEOUT = 10.0
@@ -209,6 +212,11 @@ def parse_verdict(body: dict, cands, threshold: float) -> Verdict:
 DEFAULT_TOPICS = ("Taxes", "Receipts", "Invoices", "Bank Statements", "Insurance", "Medical",
                   "Housing", "Utilities", "Car", "Travel", "Career", "School", "Legal", "Manuals")
 OTHER_TOPIC = "Other"
+# Default thresholds when [smart_sort] threshold is unset. A decision model's probability is
+# spread over every candidate, so it runs lower than a chat model's self-rated confidence
+# (measured on ~100 real files and 21 folders: see ADR 0033).
+CHAT_THRESHOLD = 0.6
+DECISION_THRESHOLD = 0.4
 
 
 def build_decision_request(sample: str, cands, examples: list[dict], topics) -> dict:
@@ -248,6 +256,22 @@ def _top(answer) -> tuple[str, float] | None:
     return choice, float(p)
 
 
+def _fold(probs: dict, names: set[str]) -> tuple[str, float]:
+    """Best folder, with an expanded parent's share added to its best subfolder.
+
+    A parent and its subfolders split the probability for "this belongs under the
+    parent"; the parent itself is never the answer when it has subfolders.
+    """
+    p = {k: float(v) for k, v in probs.items() if k in names
+         and not isinstance(v, bool) and isinstance(v, (int, float))}
+    for parent in [k for k in p if any(o.startswith(k + "/") for o in p)]:
+        kids = [k for k in p if k.startswith(parent + "/")]
+        best = max(kids, key=p.get)
+        p[best] += p.pop(parent)
+    name = max(p, key=p.get)
+    return name, p[name]
+
+
 def parse_decision(body: dict, cands, threshold: float) -> Verdict:
     """A /v1/systemone reply as a Verdict: the threshold applies to the top probability.
 
@@ -257,9 +281,10 @@ def parse_decision(body: dict, cands, threshold: float) -> Verdict:
     folder = _top(answers.get("folder")) if isinstance(answers, dict) else None
     if folder is None:
         return _unsure("malformed model response")
-    name, conf = folder
-    if name not in {c.name for c in cands}:
-        return _unsure("unsure", conf)
+    names = {c.name for c in cands}
+    if folder[0] not in names:
+        return _unsure("unsure", folder[1])
+    name, conf = _fold(answers["folder"]["probabilities"], names)
     reason = f"decision model: {conf:.0%} {name}"
     if conf >= threshold:
         return Verdict(name, conf, reason)
@@ -348,6 +373,14 @@ def reap_stale(state_dir, model_path, pid_cmdline=None, kill=None) -> None:
         pass
 
 
+def _too_large(exc: urllib.error.HTTPError) -> bool:
+    try:
+        message = json.loads(exc.read())["error"]["message"]
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return False
+    return isinstance(message, str) and ("Context size" in message or "must fit in one batch" in message)
+
+
 class LlamaServer:
     """llama-server for one run. Started on enter, always stopped on exit.
 
@@ -381,7 +414,7 @@ class LlamaServer:
         self._reap_stale()
         self.port = self._port or _free_port()
         cmd = [_binary(), "-m", str(self.model_path), "--host", HOST, "--port", str(self.port),
-               "-c", str(CONTEXT), "--reasoning", "off", "--offline", "--no-webui"]
+               "-c", str(CONTEXT), "-b", str(BATCH), "-ub", str(BATCH), "--reasoning", "off", "--offline", "--no-webui"]
         out, err, log = subprocess.DEVNULL, subprocess.DEVNULL, None
         if self._pidfile is not None:
             # the server's own output, for diagnosing a model that will not load
@@ -476,10 +509,13 @@ class LlamaServer:
                     return  # still alive: keep the pidfile so the next run reaps it
         self._remove_pidfile()
 
-    def classify(self, sample: str, cands, examples, threshold: float,
+    def classify(self, sample: str, cands, examples, threshold: float | None,
                  topics=DEFAULT_TOPICS) -> Verdict:
+        """``threshold`` None: the default for this kind of model."""
         if self.proc is None or self.proc.poll() is not None:
             raise ServerUnavailable("llama-server is not running")
+        if threshold is None:
+            threshold = DECISION_THRESHOLD if self.decisions else CHAT_THRESHOLD
         if self.decisions:
             path, payload = "/v1/systemone", build_decision_request(sample, cands, examples, topics)
         else:
@@ -494,6 +530,9 @@ class LlamaServer:
             if 400 <= exc.code < 500:
                 # this request was refused (too long, bad input): this item only
                 raise ItemRejected(f"llama-server HTTP {exc.code}") from exc
+            if self.decisions and _too_large(exc):
+                # /v1/systemone answers 500 when this item overflows the context or batch
+                raise ItemRejected(f"llama-server HTTP {exc.code}: item too large") from exc
             # a server-side failure, not the model's judgement: never a cacheable "unsure"
             raise ServerUnavailable(f"llama-server HTTP {exc.code}") from exc
         except (urllib.error.URLError, OSError) as exc:

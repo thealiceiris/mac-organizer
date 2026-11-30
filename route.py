@@ -48,7 +48,7 @@ class Rule:
 @dataclass(frozen=True)
 class SmartSettings:
     enabled: bool
-    threshold: float
+    threshold: float | None  # None: the classifier's default for the kind of model
     model_path: Path | None
     documents_root: Path
     expand: tuple[str, ...] = ("Academics",)
@@ -144,7 +144,7 @@ def load_config(rules_path: Path, local_path: Path | None) -> Config:
         topic_list = [topic_list]
     settings = SmartSettings(
         enabled=bool(smart.get("enabled", True)),
-        threshold=float(smart.get("threshold", 0.6)),
+        threshold=None if smart.get("threshold") is None else float(smart["threshold"]),
         model_path=Path(model).expanduser() if model else None,
         documents_root=Path(smart.get("documents_root", "~/Documents")).expanduser(),
         expand=tuple(str(x) for x in expand),

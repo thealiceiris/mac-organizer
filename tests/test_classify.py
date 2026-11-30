@@ -213,6 +213,8 @@ def test_request_never_targets_non_localhost(tmp_path, model, fast):
     assert cmd[cmd.index("--host") + 1] == "127.0.0.1"
     assert cmd[cmd.index("-m") + 1] == str(model)
     assert cmd[cmd.index("-c") + 1] == "8192"
+    # a decision model reads a question and all its options in one physical batch
+    assert cmd[cmd.index("-ub") + 1] == cmd[cmd.index("-b") + 1] == "4096"
     assert int(cmd[cmd.index("--port") + 1]) > 0
     # Thinking models would spend the token budget on reasoning and return no JSON.
     assert cmd[cmd.index("--reasoning") + 1] == "off"
@@ -729,3 +731,37 @@ def test_server_with_chat_model_keeps_chat_completions(tmp_path, model, fast):
     with classify.LlamaServer(model, popen=FakePopen(), urlopen=fake) as srv:
         assert srv.classify("my cv", _cands(tmp_path), [], 0.6).folder == "Career"
     assert fake.requests[-1].full_url.endswith("/v1/chat/completions")
+
+
+CYBER, NLP_ = "Academics/Cyber Security Essentials", "Academics/Natural Language Processing"
+
+
+def test_parse_decision_folds_parent_share_into_its_best_subfolder(tmp_path):
+    probs = {"Academics": 0.35, CYBER: 0.3, NLP_: 0.05, "Career": 0.25, "Development": 0.05}
+    v = classify.parse_decision(_decision_body(probs), _cands(tmp_path), 0.6)
+    assert v.folder == CYBER and v.confidence == pytest.approx(0.65)
+
+
+def test_parse_decision_never_files_into_an_expanded_parent(tmp_path):
+    probs = {"Academics": 0.9, CYBER: 0.02, NLP_: 0.03, "Career": 0.03, "Development": 0.02}
+    v = classify.parse_decision(_decision_body(probs), _cands(tmp_path), 0.6)
+    assert v.folder == NLP_ and v.confidence == pytest.approx(0.93)
+
+
+@pytest.mark.parametrize("fake, expected", [
+    (FakeDecisionUrlopen(chat=_decision_body({"Career": 0.45, "Development": 0.55})), "Development"),
+    (FakeUrlopen(chat=_chat_body({"folder": "Career", "confidence": 0.45, "reason": "r"})), None),
+])
+def test_default_threshold_depends_on_the_kind_of_model(tmp_path, model, fast, fake, expected):
+    with classify.LlamaServer(model, popen=FakePopen(), urlopen=fake) as srv:
+        assert srv.classify("x", _cands(tmp_path), [], None).folder == expected
+
+
+@pytest.mark.parametrize("message", ["Context size has been exceeded.",
+                                     "failed to get embeddings, the question and its options must fit in one batch"])
+def test_decision_item_too_large_is_rejected_not_an_outage(tmp_path, model, fast, message):
+    body = io.BytesIO(json.dumps({"error": {"code": 500, "message": message}}).encode())
+    err = urllib.error.HTTPError("http://127.0.0.1/v1/systemone", 500, "err", {}, body)
+    with classify.LlamaServer(model, popen=FakePopen(), urlopen=FakeDecisionUrlopen(chat=err)) as srv:
+        with pytest.raises(classify.ItemRejected):
+            srv.classify("x", _cands(tmp_path), [], 0.6)
