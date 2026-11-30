@@ -602,7 +602,8 @@ class _Checker:
         self.misc = _misc(config).resolve()
         self.sources = {downloads, _inbox().resolve(), self.documents, *self.leftovers,
                         *(r.source.resolve() for r in config.rules)}
-        self.cands = {c.name: c.path for c in classify.candidates(config.smart.documents_root, config.smart.expand)}
+        self.cands = {c.name: c.path for c in classify.candidates(config.smart.documents_root, config.smart.expand,
+                                                              config.smart.exclude)}
         # routing without a model: smart items get their rule's fallback (or stay)
         off = replace(config.smart, enabled=False, model_path=None)
         self.router = route.SmartRouter(off, route.default_state_dir(), _no_model,
