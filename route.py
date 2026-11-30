@@ -52,6 +52,7 @@ class SmartSettings:
     model_path: Path | None
     documents_root: Path
     expand: tuple[str, ...] = ("Academics",)
+    topics: tuple[str, ...] = classify.DEFAULT_TOPICS  # decision models pick from these
 
 
 @dataclass(frozen=True)
@@ -138,12 +139,16 @@ def load_config(rules_path: Path, local_path: Path | None) -> Config:
     expand = smart.get("expand", ["Academics"])
     if isinstance(expand, str):  # expand = "School" means one folder, not its letters
         expand = [expand]
+    topic_list = smart.get("topics", classify.DEFAULT_TOPICS)
+    if isinstance(topic_list, str):
+        topic_list = [topic_list]
     settings = SmartSettings(
         enabled=bool(smart.get("enabled", True)),
         threshold=float(smart.get("threshold", 0.6)),
         model_path=Path(model).expanduser() if model else None,
         documents_root=Path(smart.get("documents_root", "~/Documents")).expanduser(),
         expand=tuple(str(x) for x in expand),
+        topics=tuple(str(x) for x in topic_list),
     )
     sug = {**shipped.get("suggest", {}), **local.get("suggest", {})}
     suggest_settings = SuggestSettings(
@@ -588,7 +593,8 @@ class SmartRouter:
             return None
         examples = memory.select_examples(self.state, path.name)
         try:
-            return server.classify(sample, self.candidates(), examples, self.settings.threshold)
+            return server.classify(sample, self.candidates(), examples, self.settings.threshold,
+                                   topics=self.settings.topics)
         except classify.ServerUnavailable as exc:
             self._unavailable(exc)
             # an outage for this run; if this very item keeps taking the server

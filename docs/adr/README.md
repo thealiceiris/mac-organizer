@@ -63,6 +63,7 @@ record that supersedes or amends the old one.
 | [0025](0025-recently-sorted-folder.md) | A "Recently Sorted" folder of shortcuts in Downloads | Proposed |
 | [0031](0031-one-line-install.md) | A one-line install that keeps the questions | Accepted |
 | [0032](0032-folder-icon-notifications.md) | Notifications with a folder icon, from our own copy of terminal-notifier | Accepted |
+| [0033](0033-decision-models.md) | Native decision models (KEV) through /v1/systemone, with a fixed topic list | Accepted |
 
 ## Template
 

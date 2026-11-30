@@ -37,7 +37,7 @@ class FakeFactory:
     def __exit__(self, *exc):
         self.exited += 1
 
-    def classify(self, sample, cands, examples, threshold):
+    def classify(self, sample, cands, examples, threshold, topics=()):
         self.samples.append(sample)
         folder = self.answer(sample.splitlines()[0])
         if folder is None:
