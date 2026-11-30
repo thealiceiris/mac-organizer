@@ -323,6 +323,23 @@ def test_install_quiet_mac_is_not_asked(env):
     assert "bootstrap" in env["log"].read_text()
 
 
+def test_install_asks_for_a_model_and_none_sets_nothing(env):
+    env["vars"]["LAUNCHCTL"] = str(_launchctl_stub(env["bin_dir"]))
+    env["vars"]["MAC_ORGANIZER_FORCE_TTY"] = "1"
+    result = _run_input(env["repo"] / "install.sh", env, "none\n")
+    assert result.returncode == 0, result.stderr
+    assert "Model [kev]:" in result.stdout and "kev    3 GB" in result.stdout
+    assert "AI model set" not in result.stdout
+    assert "model =" not in (env["repo"] / "rules.local.toml").read_text().replace("# model =", "")
+
+
+def test_install_does_not_ask_for_a_model_without_a_terminal(env):
+    env["vars"]["LAUNCHCTL"] = str(_launchctl_stub(env["bin_dir"]))
+    result = _run_input(env["repo"] / "install.sh", env, "")
+    assert result.returncode == 0, result.stderr
+    assert "Model [kev]:" not in result.stdout
+
+
 def _setup(env, *args) -> subprocess.CompletedProcess:
     return subprocess.run(
         [sys.executable, str(env["repo"] / "setup.py"), *args],

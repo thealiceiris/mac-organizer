@@ -19,8 +19,8 @@ goes to a folder called **Documents/Misc**, so you can sort it yourself.
 - [Homebrew](https://brew.sh), a free tool for installing apps from the
   Terminal. When Homebrew finishes installing, it shows **"Next steps"** with
   two or three commands: copy and run those too, or the steps below won't work.
-- About 5 GB of free space for the AI model (optional, but it's what makes
-  document sorting smart)
+- About 3 GB of free space for the AI model (optional, but it's what makes
+  document sorting smart; none with Apple Intelligence)
 
 ---
 
@@ -35,22 +35,19 @@ and paste each step, then press Enter.
 brew install python llama.cpp poppler terminal-notifier
 ```
 
-**2. Get an AI model** *(optional, recommended)*
+**2. Pick an AI model** *(the installer asks; Enter picks KEV)*
 
-The model is a single large file ending in `.gguf`. One that works well on most
-Macs: go to [huggingface.co](https://huggingface.co), search for
-**Qwen2.5-7B-Instruct-GGUF**, open the **Files** tab and download the file
-whose name ends in **Q4_K_M.gguf** (about 4.7 GB). Any other "Instruct" GGUF
-model of a similar size works too.
+The model reads your documents **on your Mac** and picks a folder. Three are
+ready to use, and you can switch any time:
 
-When the download has finished, move it out of Downloads (do this before step
-3, or mac-organizer will tidy it away into Documents/Misc):
+| Model | Download | How it sorts |
+|---|---|---|
+| **kev** (default) | 3 GB | Most accurate; when unsure it leaves the file in Misc instead of guessing |
+| **qwen** | 6.2 GB | Sorts almost everything, but about 1 in 5 lands in the wrong folder |
+| **apple** | none | Apple Intelligence (Apple Silicon, macOS 26+, Apple Intelligence on, Xcode Command Line Tools); fastest |
 
-```bash
-mkdir -p ~/models && mv ~/Downloads/*.gguf ~/models/
-```
-
-(Without a model, everything still works; documents just go to Documents/Misc.)
+Step 3 downloads the one you choose. (Without a model, everything still works;
+documents just go to Documents/Misc.)
 
 **3. Download mac-organizer and switch it on**
 
@@ -60,10 +57,12 @@ Paste this one line:
 /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/thealiceiris/mac-organizer/main/get.sh)"
 ```
 
-It may ask up to three questions. The answer is **No** unless you type `y`:
+It may ask up to four questions. The answer is **No** unless you type `y`:
 
 - **"Install Python with Homebrew now?"** Only if step 1 didn't install
   Python. Say yes.
+- **"Model [kev]:"** Which AI model to use (step 2). Press Enter for KEV,
+  or type `qwen`, `apple` or `none`.
 - **"Load the background sorter now?"** This only appears if you already have
   lots of files lying around. Say **No** if you'd like to see what it would do
   first (see *Already have a messy Mac?* below).
@@ -71,16 +70,15 @@ It may ask up to three questions. The answer is **No** unless you type `y`:
   you'd like a few ready-made folders (Work, School, Finance, Health,
   Personal, Travel).
 
-**4. Tell it where the AI model is** *(if you got one in step 2)*
-
-Change the file name to match yours:
+**4. Switch models later** *(optional)*
 
 ```bash
 cd ~/.mac-organizer
-python3 setup.py --model ~/models/Qwen2.5-7B-Instruct-Q4_K_M.gguf
+python3 setup.py --model apple     # or kev, qwen, or the path to any .gguf file
 ```
 
-It replies "AI model set".
+It replies "AI model set". KEV and Qwen are downloaded (and checked) the first
+time you pick them.
 
 **5. Say "Allow" when your Mac asks**
 

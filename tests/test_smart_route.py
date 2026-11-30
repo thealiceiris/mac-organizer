@@ -66,8 +66,9 @@ class FakeFactory:
     def __exit__(self, *exc):
         self.exited += 1
 
-    def classify(self, sample, cands, examples, threshold):
+    def classify(self, sample, cands, examples, threshold, topics=()):
         self.samples.append(sample)
+        self.topics = topics
         folder = self.answer(sample, len(self.samples))
         if folder is None:
             return Verdict(None, 0.2, "not sure", self.topic)
@@ -214,6 +215,7 @@ def test_unplaced_pdf_moves_to_chosen_course(home, make_file):
     assert (entry.src, entry.dst, entry.folder, entry.kind) == (src, dst, NLP, "smart")
     assert entry.reason == f"looks like {NLP}"
     assert factory.kwargs == [{"state_dir": state(home)}]
+    assert factory.topics == route.classify.DEFAULT_TOPICS  # decision models get the topic list
 
 
 def test_unsure_pdf_goes_to_documents_inbox(home, make_file):
@@ -604,7 +606,7 @@ def test_router_passes_threshold_candidates_and_examples(home, make_file):
     seen = {}
 
     class Spy(FakeFactory):
-        def classify(self, sample, cands, examples, threshold):
+        def classify(self, sample, cands, examples, threshold, topics=()):
             seen.update(sample=sample, cands=[c.name for c in cands], threshold=threshold,
                         examples=examples)
             return Verdict(None, 0.1, "x")

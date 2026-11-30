@@ -33,7 +33,11 @@ have_tool() {
   return 1
 }
 MISSING=""
-have_tool llama-server || MISSING="$MISSING llama.cpp"
+# Apple's on-device model needs neither llama-server nor a GGUF model.
+MODEL_STATUS="$("$PYTHON" "$REPO/setup.py" --model-status)"
+if [ "$MODEL_STATUS" != apple ]; then
+  have_tool llama-server || MISSING="$MISSING llama.cpp"
+fi
 have_tool pdftotext || MISSING="$MISSING poppler"
 have_tool terminal-notifier || MISSING="$MISSING terminal-notifier"
 if [ -n "$MISSING" ]; then
@@ -66,6 +70,27 @@ if { [ -t 0 ] || [ -n "${MAC_ORGANIZER_FORCE_TTY:-}" ]; } && [ -z "${MAC_ORGANIZ
       *) LOAD_AGENTS=0 ;;
     esac
   fi
+fi
+
+# First install, at a terminal: pick the AI model (Enter = KEV). No terminal or
+# no answer (EOF) sets nothing; documents then wait in Misc until a model is set.
+if [ "$MODEL_STATUS" = missing ] && { [ -t 0 ] || [ -n "${MAC_ORGANIZER_FORCE_TTY:-}" ]; } \
+    && [ -z "${MAC_ORGANIZER_ASSUME_YES:-}" ]; then
+  echo "AI model that reads your documents (runs on this Mac; change it any time):"
+  echo "  kev    3 GB download, most accurate, rarely misfiles (recommended)"
+  echo "  qwen   6.2 GB download, files more but misfiles about 1 in 5"
+  echo "  apple  Apple Intelligence, no download (macOS 26+, Apple Intelligence on)"
+  echo "  none   skip for now"
+  printf 'Model [kev]: '
+  CHOICE=""
+  if read -r CHOICE; then
+    CHOICE="$(printf '%s' "${CHOICE:-kev}" | tr '[:upper:]' '[:lower:]')"
+    if [ "$CHOICE" != none ]; then
+      "$PYTHON" "$REPO/setup.py" --model "$CHOICE" \
+        || echo "warning: no model set; later run: python3 setup.py --model kev" >&2
+    fi
+  fi
+  echo
 fi
 
 # Unload anything from a previous install before setup.py rewrites the set, so

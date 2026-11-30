@@ -64,13 +64,41 @@ cd ~/.mac-organizer
    items show as `SMART? <file> (model decides; fallback ...)`: the preview
    never starts the model).
 
-Then set the model: `python3 setup.py --model ~/models/<file>.gguf` (it writes
-`model_path` in `~/.mac-organizer/rules.local.toml`; see "Changing the
-model"); until you do, smart sort is off and documents go to `~/Documents/Misc`.
+At a terminal, a first install also asks which model to use (Enter = KEV)
+and runs `setup.py --model <choice>`. Without a model file, smart sort is off
+and documents go to `~/Documents/Misc`; see "Changing the model".
 
 Then open Obsidian and "Open folder as vault" → `~/Notes`.
 
 ## Setting up your folders
+
+### Apple Intelligence backend
+
+On Apple Silicon with macOS 26+, enable Apple Intelligence in System Settings
+and wait for its on-device model to download. With Xcode Command Line Tools
+installed, run from the checkout:
+
+```bash
+python3 setup.py --model apple
+python3 setup.py
+```
+
+The first command builds `.build/apple-classify`, checks availability, and sets
+`[smart_sort] model = "apple"` in `rules.local.toml` (`--apple-intelligence`
+does the same). The second prepares
+folders/rules without enabling background sorting. Neither moves existing files.
+Use `route.py --backlog` to preview AI decisions before enabling `./install.sh`.
+
+The Swift helper uses only `SystemLanguageModel.default` (on-device), with
+guided structured output. It receives extracted document text over stdin and
+returns JSON; the Python router still validates folder names and confidence.
+Samples are limited to 4,000 characters to leave room in Apple's context window.
+Refused or oversized requests use the existing safe fallback, not a guessed
+destination. An unavailable model uses the existing outage/backoff handling.
+No GGUF model or llama-server is needed. Unset, `threshold` is 0.9 for this
+model: it rates itself 0.6 to 0.95, and lower thresholds misfiled about one
+file in five (ADR 0034). `setup.py --model kev` (or any other) switches back.
+Re-run `setup.py --model apple` after updating the Swift helper.
 
 mac-organizer suggests folders and asks. The answer is always no until you say
 yes: nothing is created and nothing is started without your approval.
@@ -195,7 +223,7 @@ paths and a few documents near its top) and picks the best existing folder. The 
 folders of `~/Documents` (except `Inbox`, `Keys` and `Misc`) plus the folders one level
 inside `~/Documents/Academics` if you have one. **It does not create folders on its own** (it can only
 *suggest* them, see "Setting up your folders"):
-if the model is unsure (confidence below the `threshold`, default 0.6), or no
+if the model is unsure (confidence below the `threshold`, default 0.6, or 0.4 for decision models), or no
 folder fits, the item goes to `~/Documents/Misc` (the rule's `dest`).
 
 Privacy: everything is on-device. `llama-server` is started for each batch,
@@ -218,10 +246,27 @@ add personal rules there (see the commented example in the file).
 
 ### Changing the model
 
-Any GGUF chat model that `llama-server` can load works. Download one and run
-`python3 setup.py --model <path to the .gguf>` (it sets `model_path` under
-`[smart_sort]` in `rules.local.toml`; also required after a fresh install). The
-next batch uses it. To check that a model behaves, run the opt-in live test,
+```bash
+python3 setup.py --model kev     # default: KEV-4B decision model, 3 GB
+python3 setup.py --model qwen    # Qwen3.5-9B chat model, 6.2 GB
+python3 setup.py --model apple   # Apple Intelligence, no download
+python3 setup.py --model ~/models/other.gguf   # any GGUF chat or decision model
+```
+
+This sets `model` under `[smart_sort]` in `rules.local.toml` (`kev`, `qwen`,
+`apple` or `custom`; `custom` uses `model_path`). KEV and Qwen are downloaded
+into `models_dir` (default `~/models`) the first time, resumably, and checked
+against their SHA-256; a file already there is reused, so switching back and
+forth downloads nothing. Set `models_dir` first if your models live elsewhere:
+
+```toml
+[smart_sort]
+models_dir = "~/AI/models"
+```
+
+With nothing set, `model` is `kev`. Older settings keep working: `model_path`
+alone means `custom`, `backend = "apple"` means `apple`. The next batch uses
+the new model. To check that a model behaves, run the opt-in live test,
 which starts the real server and classifies a few sample documents:
 
 ```bash
@@ -230,6 +275,31 @@ MAC_ORGANIZER_LIVE=1 MAC_ORGANIZER_MODEL=~/models/your-model.gguf \
 ```
 
 Smaller models are faster; larger ones are more accurate on ambiguous files.
+
+### Decision models (KEV)
+
+A native decision model such as [KEV](https://huggingface.co/ggml-org/Kev-4B-GGUF)
+is the default (`setup.py --model kev`); any other decision model works through
+`--model <path>` with no extra setting. When `llama-server` reports the model as a
+decision model, smart sort asks llama.cpp's `/v1/systemone` endpoint instead of
+chatting: the model returns a probability for every candidate folder in one
+pass. A folder in `expand` passes its share to its best subfolder, and
+`threshold` applies to that probability (not to a confidence the model writes
+about itself). Unset, `threshold` is 0.4 for decision models and 0.6 for chat
+models. Needs a llama.cpp build with `/v1/systemone` (`brew upgrade
+llama.cpp`). ADR 0033 has the measurements behind these defaults.
+
+A decision model cannot write a topic for an unsure item, so it picks one from
+a fixed list (or "Other", which gives no topic). Change the list in
+`rules.local.toml`:
+
+```toml
+[smart_sort]
+topics = ["Taxes", "Receipts", "Tuition", "Internships"]
+```
+
+The default list is in `classify.py` (`DEFAULT_TOPICS`). A topic needs the same
+`threshold` as a folder before it counts toward a suggestion.
 
 ## Duplicates
 
