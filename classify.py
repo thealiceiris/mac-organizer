@@ -95,11 +95,12 @@ def _examples(folder: Path) -> tuple[str, ...]:
     return tuple(p.name for p in sorted(entries, key=key)[:MAX_EXAMPLES])
 
 
-def candidates(documents_root: Path, expand: tuple[str, ...] = ("Academics",)) -> list[Candidate]:
+def candidates(documents_root: Path, expand: tuple[str, ...] = ("Academics",),
+               exclude: tuple[str, ...] = ()) -> list[Candidate]:
     root = Path(documents_root)
     found: dict[str, Path] = {}
     for top in _visible_dirs(root):
-        if top.name in EXCLUDED_TOP:
+        if top.name in EXCLUDED_TOP or top.name in exclude:
             continue
         found[top.name] = top
         if top.name in expand:

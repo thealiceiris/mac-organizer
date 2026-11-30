@@ -52,6 +52,7 @@ class SmartSettings:
     model_path: Path | None
     documents_root: Path
     expand: tuple[str, ...] = ("Academics",)
+    exclude: tuple[str, ...] = ()  # top-level folders that are never filing targets
 
 
 @dataclass(frozen=True)
@@ -138,12 +139,16 @@ def load_config(rules_path: Path, local_path: Path | None) -> Config:
     expand = smart.get("expand", ["Academics"])
     if isinstance(expand, str):  # expand = "School" means one folder, not its letters
         expand = [expand]
+    exclude = smart.get("exclude", [])
+    if isinstance(exclude, str):
+        exclude = [exclude]
     settings = SmartSettings(
         enabled=bool(smart.get("enabled", True)),
         threshold=float(smart.get("threshold", 0.6)),
         model_path=Path(model).expanduser() if model else None,
         documents_root=Path(smart.get("documents_root", "~/Documents")).expanduser(),
         expand=tuple(str(x) for x in expand),
+        exclude=tuple(str(x) for x in exclude),
     )
     sug = {**shipped.get("suggest", {}), **local.get("suggest", {})}
     suggest_settings = SuggestSettings(
@@ -523,7 +528,8 @@ class SmartRouter:
 
     def candidates(self) -> list:
         if self._cands is None:
-            self._cands = classify.candidates(self.settings.documents_root, self.settings.expand)
+            self._cands = classify.candidates(self.settings.documents_root, self.settings.expand,
+                                              self.settings.exclude)
         return self._cands
 
     def _verdict_cache(self):

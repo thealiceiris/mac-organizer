@@ -153,6 +153,12 @@ def test_candidates_top_level_plus_academics_courses_excludes_inbox_keys_hidden(
     assert all(not e.startswith(".") for c in cands for e in c.examples)
 
 
+
+def test_candidates_exclude_drops_named_top_level_folders(tmp_path):
+    names = [c.name for c in classify.candidates(_docs(tmp_path), exclude=("Development",))]
+    assert "Development" not in names and "Career" in names
+
+
 def test_candidates_missing_root_is_empty(tmp_path):
     assert classify.candidates(tmp_path / "nope") == []
 

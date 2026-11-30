@@ -156,6 +156,16 @@ expand = ["School", "Work"]
 The default is `["Academics"]`. Each listed top-level folder contributes its
 first-level subfolders.
 
+**Folders that are never candidates.** `Inbox`, `Keys` and `Misc` never are.
+To keep other top-level folders out (useful when `documents_root` points at a
+folder that also holds code or model files), list them in `exclude`:
+
+```toml
+[smart_sort]
+documents_root = "~/Projects"
+exclude = ["models", "ComfyUI"]
+```
+
 ## What gets moved where
 
 Routing is defined in `rules.toml` (generated from `rules.default.toml`).
