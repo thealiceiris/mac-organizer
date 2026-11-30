@@ -276,7 +276,8 @@ def test_install_busy_mac_no_skips_loading_agents(env):
     assert "bootstrap" not in log and "load -w" not in log
     assert _agents(env) == []
     assert (env["repo"] / "rules.toml").exists()
-    assert (env["home"] / "Documents" / "Misc").is_dir()
+    assert (env["home"] / ".local/state/mac-organizer").is_dir()  # setup ran
+    assert not (env["home"] / "Documents" / "Misc").exists()  # made on first move
 
 
 def test_install_busy_mac_no_unloads_loaded_agents(env):

@@ -9,7 +9,6 @@ import pytest
 import classify
 import notify
 import route
-import setup
 from batch import Batch
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -78,12 +77,6 @@ def test_summary_and_unavailable_text_say_misc():
     b.add(Path("/d/a.pdf"), Path("/m/a.pdf"), None, "inbox", smart=True)
     assert notify.summary_text(b) == "1 file sorted: 1 left in Misc"
     assert "Misc" in notify.UNAVAILABLE_TEXT and "Inbox" not in notify.UNAVAILABLE_TEXT
-
-
-def test_setup_creates_misc(monkeypatch, tmp_path):
-    monkeypatch.setenv("HOME", str(tmp_path))
-    setup.make_dirs()
-    assert (tmp_path / "Documents" / "Misc").is_dir()
 
 
 @pytest.mark.parametrize("folder", ["Downloads", "Inbox"])

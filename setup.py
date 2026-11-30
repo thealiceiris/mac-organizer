@@ -24,18 +24,10 @@ FOLDER_ICON = Path("/System/Library/CoreServices/CoreTypes.bundle/Contents/Resou
 LSREGISTER = ("/System/Library/Frameworks/CoreServices.framework/Frameworks/"
               "LaunchServices.framework/Support/lsregister")
 
-DIRS_TO_CREATE = [
-    "~/Inbox",
-    "~/Media/Images",
-    "~/Media/Audio",
-    "~/Media/Video",
-    "~/Media/Screenshots",
-    "~/Documents/Misc",
-    "~/Documents/Keys",
-    "~/Downloads/Installers",
-]
-
-WATCHED_SOURCES = ["~/Downloads", "~/Desktop", "~/Inbox"]
+WATCHED_SOURCES = ["~/Downloads", "~/Desktop"]
+INBOX = "~/Inbox"  # watched only when a rule feeds it, or it already exists
+NOTES = "~/Notes"  # the vault template is copied only when a rule files into it
+KEYS_NAME = "Keys"  # a destination with this name is created up front, mode 700
 
 
 def state_dir() -> Path:
@@ -64,10 +56,38 @@ def detect_screenshot_dir(runner=subprocess.run) -> Path:
     return Path("~/Desktop").expanduser()
 
 
-def make_dirs() -> None:
-    for entry in DIRS_TO_CREATE:
-        Path(entry).expanduser().mkdir(parents=True, exist_ok=True)
-    Path("~/Documents/Keys").expanduser().chmod(0o700)
+def _shadows(a: route.Rule, b: route.Rule) -> bool:
+    """True if ``a``, listed earlier, matches everything ``b`` matches, so ``b`` never fires."""
+    return (a.source == b.source and a.kind == b.kind
+            and a.glob in (None, b.glob) and a.name_regex in (None, b.name_regex)
+            and a.has_installer in (None, b.has_installer)
+            and a.min_age_seconds <= b.min_age_seconds
+            and (not a.ext or bool(b.ext) and b.ext <= a.ext))
+
+
+def live_dests(rules: list[route.Rule], screenshot_dir: Path) -> set[Path]:
+    """Destination roots of the rules that can fire for a watched folder.
+
+    A rule hidden behind an earlier, broader rule for the same folder (say a
+    rules.local.toml catch-all) never fires, so its folder is never needed.
+    ~/Inbox counts as watched only if a rule for another watched folder feeds it.
+    """
+    live = [r for i, r in enumerate(rules)
+            if r.dest and r.action not in ("skip", "trash")
+            and not any(_shadows(a, r) for a in rules[:i])]
+    watched = {Path(s).expanduser() for s in WATCHED_SOURCES} | {Path(screenshot_dir).expanduser()}
+    inbox = Path(INBOX).expanduser()
+    if inbox.is_dir() or any(r.source in watched and route.dest_root(r.dest) == inbox for r in live):
+        watched.add(inbox)
+    return {route.dest_root(r.dest) for r in live if r.source in watched}
+
+
+def make_dirs(dests: set[Path] = frozenset()) -> None:
+    """Only the state folder and Keys destinations: everything else is made on first move."""
+    for d in dests:
+        if d.name == KEYS_NAME:
+            d.mkdir(parents=True, exist_ok=True)
+            d.chmod(0o700)
     state_dir().mkdir(parents=True, exist_ok=True)
 
 
@@ -100,7 +120,7 @@ def write_rules(default_path: Path, out_path: Path, screenshot_dir: Path) -> boo
     return True
 
 
-def watch_dirs(screenshot_dir: Path) -> list[Path]:
+def watch_dirs(screenshot_dir: Path, inbox: bool = True) -> list[Path]:
     """Directories to watch, in order, without duplicates.
 
     On a stock Mac the screenshot location is unset and resolves to
@@ -108,20 +128,22 @@ def watch_dirs(screenshot_dir: Path) -> list[Path]:
     would fire two routers on every Desktop change.
     """
     dirs = [Path(s).expanduser() for s in WATCHED_SOURCES]
+    if inbox:
+        dirs.append(Path(INBOX).expanduser())
     dirs.append(Path(screenshot_dir).expanduser())
     return list(dict.fromkeys(dirs))
 
 
 def agent_label(directory: Path, screenshot_dir: Path) -> str:
-    base = [Path(s).expanduser() for s in WATCHED_SOURCES]
+    base = [Path(s).expanduser() for s in [*WATCHED_SOURCES, INBOX]]
     if directory not in base and directory == Path(screenshot_dir).expanduser():
         return f"{LABEL_PREFIX}.screenshots"
     return f"{LABEL_PREFIX}.{directory.name.lower()}"
 
 
-def agent_labels(screenshot_dir: Path) -> list[str]:
+def agent_labels(screenshot_dir: Path, inbox: bool = True) -> list[str]:
     """The labels install_agents writes: one per watched dir, plus the sweep."""
-    dirs = watch_dirs(screenshot_dir)
+    dirs = watch_dirs(screenshot_dir, inbox)
     return [agent_label(d, screenshot_dir) for d in dirs] + [f"{LABEL_PREFIX}.sweep"]
 
 
@@ -130,13 +152,14 @@ def install_agents(
     route_py: Path,
     screenshot_dir: Path,
     interval: int = SWEEP_INTERVAL,
+    inbox: bool = True,
 ) -> list[Path]:
     agents_dir = launch_agents_dir()
     agents_dir.mkdir(parents=True, exist_ok=True)
     sd = state_dir()
     written: list[Path] = []
 
-    dirs = watch_dirs(screenshot_dir)
+    dirs = watch_dirs(screenshot_dir, inbox)
     for source in dirs:
         label = agent_label(source, screenshot_dir)
         target = agents_dir / f"{label}.plist"
@@ -423,7 +446,6 @@ def main(argv: list[str] | None = None) -> None:
     route_py = REPO / "route.py"
     screenshot_dir = detect_screenshot_dir()
 
-    make_dirs()
     backup = migrate_rules(REPO / "rules.toml")
     wrote_rules = write_rules(
         REPO / "rules.default.toml", REPO / "rules.toml", screenshot_dir
@@ -431,6 +453,15 @@ def main(argv: list[str] | None = None) -> None:
     wrote_local = write_local_rules(
         REPO / "rules.local.default.toml", REPO / "rules.local.toml"
     )
+    try:
+        rules = route.load_config(REPO / "rules.toml", REPO / "rules.local.toml").rules
+    except ValueError as exc:
+        raise SystemExit(f"rules not loaded, fix them and run setup again: {exc}") from None
+    dests = live_dests(rules, screenshot_dir)
+    inbox = Path(INBOX).expanduser() in dests or Path(INBOX).expanduser().is_dir()
+    notes = Path(NOTES).expanduser()
+    vault = any(d == notes or notes in d.parents for d in dests)
+    make_dirs(dests)
     names = starter_names(REPO / "rules.toml", REPO / "rules.local.toml")
     starters = offer_starter_folders(
         names, Path("~/Documents").expanduser(), state_dir(),
@@ -440,14 +471,15 @@ def main(argv: list[str] | None = None) -> None:
     if no_agents:
         remove_agent_plists()
     elif want_agents:
-        agents = install_agents(python, route_py, screenshot_dir)
+        agents = install_agents(python, route_py, screenshot_dir, inbox=inbox)
         app = install_app(python, route_py)
         if app is not None:
             print(f"app: {app}")
         notifier = install_notifier(state_dir(), find_notifier_app())
         if notifier is not None:
             print(f"notifications: {notifier}")
-    copy_vault_template(REPO / "vault-template", Path("~/Notes").expanduser())
+    if vault:
+        copy_vault_template(REPO / "vault-template", notes)
 
     print(f"screenshot dir: {screenshot_dir}")
     print(f"rules.toml: {'created' if wrote_rules else 'left as-is (already exists)'}")
@@ -461,7 +493,8 @@ def main(argv: list[str] | None = None) -> None:
               " ./install.sh loads it)")
     for path in starters:
         print(f"starter folder: {path}")
-    print(f"vault: {Path('~/Notes').expanduser()}")
+    if vault:
+        print(f"vault: {notes}")
 
 
 if __name__ == "__main__":
