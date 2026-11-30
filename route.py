@@ -140,6 +140,18 @@ def load_config(rules_path: Path, local_path: Path | None) -> Config:
     backend = smart.get("backend", "llama.cpp")
     if backend not in ("llama.cpp", "apple"):
         raise ValueError('smart_sort.backend must be "llama.cpp" or "apple"')
+    # model = "kev" | "qwen" | "apple" | "custom". Older configs say backend = "apple",
+    # or only set model_path; both still mean what they did.
+    name = smart.get("model") or ("apple" if backend == "apple" else "custom" if model
+                                  else classify.DEFAULT_MODEL)
+    if name not in classify.MODEL_NAMES:
+        raise ValueError(f"smart_sort.model must be one of {', '.join(classify.MODEL_NAMES)}")
+    if name in classify.MODELS:
+        models_dir = Path(smart.get("models_dir", classify.DEFAULT_MODELS_DIR)).expanduser()
+        model = models_dir / classify.MODELS[name].file
+    elif name == "apple":
+        model = None
+    backend = "apple" if name == "apple" else "llama.cpp"
     expand = smart.get("expand", ["Academics"])
     if isinstance(expand, str):  # expand = "School" means one folder, not its letters
         expand = [expand]

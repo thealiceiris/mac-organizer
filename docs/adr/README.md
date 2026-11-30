@@ -70,6 +70,7 @@ record that supersedes or amends the old one.
 | # | Decision | Status |
 |---|---|---|
 | [0033](0033-apple-intelligence-backend.md) | Optional on-device Foundation Models backend | Accepted; amends 0009 |
+| [0034](0034-choosing-a-model-by-name.md) | Choose kev (default), qwen, apple or a custom GGUF by name; setup downloads it | Accepted |
 
 ## Template
 

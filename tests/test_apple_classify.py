@@ -96,7 +96,7 @@ def test_select_backend_preserves_custom_rules(tmp_path):
     model = tmp_path / "model.gguf"
     model.touch()
     assert setup.set_model_path(local, model) is None
-    assert 'backend = "llama.cpp"' in local.read_text()
+    assert 'model = "custom"' in local.read_text()
 
 
 def test_failed_apple_setup_does_not_select_backend(tmp_path, monkeypatch):

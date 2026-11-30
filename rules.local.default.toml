@@ -2,10 +2,10 @@
 # [[rule]]s here are evaluated before the shipped rules.
 
 [smart_sort]
-# model_path = "~/models/your-model.gguf"  # required for smart sort: any GGUF chat or decision model (e.g. KEV)
+# model = "kev"  # kev (default), qwen, apple or custom: set it with python3 setup.py --model <name>
+# models_dir = "~/models"  # where kev and qwen are downloaded
+# model_path = "~/models/your-model.gguf"  # model = "custom": any GGUF chat or decision model
 # topics = ["Taxes", "Receipts", "Tuition"]  # decision models only: topics they may pick
-# backend = "apple"  # run python3 setup.py --apple-intelligence first
-# model_path = "~/models/your-model.gguf"  # required for smart sort: any GGUF chat model
 
 # Example: send anything with "cv" or "resume" in its name to a folder.
 # [[rule]]

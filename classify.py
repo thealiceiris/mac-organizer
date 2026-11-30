@@ -19,6 +19,7 @@ import urllib.error
 import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
+from typing import NamedTuple
 
 EXCLUDED_TOP = {"Inbox", "Keys", "Misc"}
 MAX_EXAMPLES = 5
@@ -220,6 +221,32 @@ OTHER_TOPIC = "Other"
 # (measured on ~100 real files and 21 folders: see ADR 0033).
 CHAT_THRESHOLD = 0.6
 DECISION_THRESHOLD = 0.4
+# Apple's on-device model rates itself 0.6, 0.85, 0.9 or 0.95; on the same files only
+# 0.9 kept misfiles near 1% (22% at 0.6). See ADR 0034.
+APPLE_THRESHOLD = 0.9
+
+
+class Gguf(NamedTuple):
+    file: str
+    url: str
+    sha256: str
+    size: int
+
+
+# Models ``setup.py --model <name>`` downloads into [smart_sort] models_dir.
+# "apple" (no download) and "custom" (your own model_path) are the other choices.
+MODELS = {
+    "kev": Gguf("Kev-4B-Q4_K_M.gguf",
+                "https://huggingface.co/ggml-org/Kev-4B-GGUF/resolve/main/Kev-4B-Q4_K_M.gguf",
+                "33ae6b18926502b2209a1bf7d3b61a350d65938441515c686bb87d226a19eff9", 3_033_489_824),
+    "qwen": Gguf("Qwen_Qwen3.5-9B-Q4_K_M.gguf",
+                 "https://huggingface.co/bartowski/Qwen_Qwen3.5-9B-GGUF/resolve/main/"
+                 "Qwen_Qwen3.5-9B-Q4_K_M.gguf",
+                 "d784ce9eda1a5a7b51e8f705a9e6310844bf4f173654d115823c775fdea56d43", 6_169_341_984),
+}
+MODEL_NAMES = (*MODELS, "apple", "custom")
+DEFAULT_MODEL = "kev"
+DEFAULT_MODELS_DIR = "~/models"
 
 
 def build_decision_request(sample: str, cands, examples: list[dict], topics) -> dict:
@@ -326,7 +353,10 @@ class AppleIntelligence:
     def __exit__(self, *exc):
         pass  # Each subprocess exits after one request; no background server.
 
-    def classify(self, sample, cands, examples, threshold):
+    def classify(self, sample, cands, examples, threshold, topics=()):
+        # topics: only decision models pick from a list; this model writes its own.
+        if threshold is None:
+            threshold = APPLE_THRESHOLD
         # Apple's context is smaller than the default llama.cpp context. Excessive
         # candidate lists still fail safely as ItemRejected, never a guessed path.
         request = build_request(sample[:4000], cands, examples)

@@ -607,7 +607,7 @@ def test_load_config_smart_defaults(monkeypatch, tmp_path):
     cfg = route.load_config(shipped, None)
     assert cfg.smart.enabled is True
     assert cfg.smart.threshold is None  # the classifier picks per kind of model
-    assert cfg.smart.model_path is None
+    assert cfg.smart.model_path == tmp_path / "models/Kev-4B-Q4_K_M.gguf"  # KEV by default
     assert cfg.smart.documents_root == tmp_path / "Documents"
 
     local = tmp_path / "rules.local.toml"
@@ -618,7 +618,7 @@ def test_load_config_smart_defaults(monkeypatch, tmp_path):
     assert route.load_config(shipped, local).smart.threshold == 0.5
 
     missing = route.load_config(shipped, tmp_path / "nope.toml")
-    assert missing.smart.model_path is None
+    assert missing.smart.model_path == tmp_path / "models/Kev-4B-Q4_K_M.gguf"
 
 
 

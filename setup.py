@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import plistlib
@@ -369,8 +370,71 @@ def set_model_path(local_toml: Path, model: Path) -> str | None:
     if not model.is_file():
         return f"model file not found: {model}"
     set_smart_setting(local_toml, "model_path", str(model))
-    set_smart_setting(local_toml, "backend", "llama.cpp")
+    set_smart_setting(local_toml, "model", "custom")
     return None
+
+
+def _sha256(path: Path) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as fh:
+        while chunk := fh.read(1 << 20):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def fetch_model(name: str, models_dir: Path, run=subprocess.run) -> Path:
+    """The named GGUF in ``models_dir``, downloaded (resumably) and checked if missing."""
+    m = classify.MODELS[name]
+    dest = models_dir / m.file
+    if dest.is_file() and dest.stat().st_size == m.size:
+        return dest
+    models_dir.mkdir(parents=True, exist_ok=True)
+    part = dest.with_name(dest.name + ".part")
+    print(f"Downloading {name} ({m.size / 1e9:.1f} GB) to {dest}")
+    # http1.1: long HTTP/2 downloads from Hugging Face get cancelled mid-stream
+    run(["/usr/bin/curl", "-fL", "--http1.1", "--retry", "10", "--retry-all-errors",
+         "-C", "-", "-o", str(part), m.url], check=True)
+    if part.stat().st_size != m.size or _sha256(part) != m.sha256:
+        part.unlink()
+        raise SystemExit(f"{name}: the download is corrupted; run the same command again")
+    part.replace(dest)
+    return dest
+
+
+def choose_model(choice: str, local: Path) -> str:
+    """Point smart sort at a named model (downloading or building it) or a .gguf path.
+
+    rules.local.toml is written only after the download, build or path check worked.
+    """
+    if choice == "apple":
+        build_apple_helper()
+        write_local_rules(REPO / "rules.local.default.toml", local)
+        set_smart_setting(local, "model", "apple")
+        return "Apple Intelligence (on-device; no download)"
+    if choice in classify.MODELS:
+        smart = route._read_toml(local).get("smart_sort", {})
+        path = fetch_model(choice, Path(smart.get("models_dir", classify.DEFAULT_MODELS_DIR))
+                           .expanduser())
+        write_local_rules(REPO / "rules.local.default.toml", local)
+        set_smart_setting(local, "model", choice)
+        return f"{choice} ({path})"
+    if Path(choice).expanduser().is_file():
+        write_local_rules(REPO / "rules.local.default.toml", local)
+    error = set_model_path(local, Path(choice))
+    if error:
+        raise SystemExit(f"{error}\nuse kev, qwen, apple, or the path to a .gguf file")
+    return str(Path(choice).expanduser())
+
+
+def model_status() -> str:
+    """apple, ready (the GGUF is there) or missing: what install.sh needs to know."""
+    try:
+        smart = route.load_config(REPO / "rules.default.toml", REPO / "rules.local.toml").smart
+    except (OSError, ValueError):
+        return "missing"
+    if smart.backend == "apple":
+        return "apple"
+    return "ready" if smart.model_path and smart.model_path.is_file() else "missing"
 
 
 def set_smart_setting(local_toml: Path, key: str, value: str) -> None:
@@ -398,8 +462,8 @@ def set_smart_setting(local_toml: Path, key: str, value: str) -> None:
     local_toml.write_text("\n".join(out) + "\n")
 
 
-def setup_apple_intelligence() -> None:
-    """Compile and probe the local bridge before selecting the Apple backend."""
+def build_apple_helper() -> None:
+    """Compile and probe the local bridge; raises (selecting nothing) if either fails."""
     target = classify.APPLE_BINARY
     target.parent.mkdir(parents=True, exist_ok=True)
     building = target.with_suffix(".building")
@@ -411,10 +475,11 @@ def setup_apple_intelligence() -> None:
         building.replace(target)
     finally:
         building.unlink(missing_ok=True)
-    local = REPO / "rules.local.toml"
-    write_local_rules(REPO / "rules.local.default.toml", local)
-    set_smart_setting(local, "backend", "apple")
-    print("AI backend set: Apple Intelligence (on-device; no GGUF model needed)")
+
+
+def setup_apple_intelligence() -> None:
+    """``--apple-intelligence``: the same as ``--model apple``."""
+    print(f"AI model set: {choose_model('apple', REPO / 'rules.local.toml')}")
 
 
 def remove_agent_plists() -> None:
@@ -434,16 +499,15 @@ def main(argv: list[str] | None = None) -> None:
     if "--apple-intelligence" in args:
         setup_apple_intelligence()
         return
+    if "--model-status" in args:
+        print(model_status())
+        return
     if "--model" in args:
-        # python3 setup.py --model ~/models/<file>.gguf : only sets the model path
+        # python3 setup.py --model kev|qwen|apple|<path to a .gguf> : only sets the model
         i = args.index("--model")
         if i + 1 >= len(args):
-            raise SystemExit("usage: python3 setup.py --model <path to your .gguf model>")
-        write_local_rules(REPO / "rules.local.default.toml", REPO / "rules.local.toml")
-        error = set_model_path(REPO / "rules.local.toml", Path(args[i + 1]))
-        if error:
-            raise SystemExit(error)
-        print(f"AI model set: {Path(args[i + 1]).expanduser()}")
+            raise SystemExit("usage: python3 setup.py --model kev|qwen|apple|<path to a .gguf>")
+        print(f"AI model set: {choose_model(args[i + 1], REPO / 'rules.local.toml')}")
         return
     want_agents, no_agents = "--agents" in args, "--no-agents" in args
     if want_agents and no_agents:
