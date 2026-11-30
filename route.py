@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import errno
 import fcntl
 import fnmatch
 import os
@@ -787,6 +788,14 @@ def plan_item(path: Path, config: Config, smart: SmartRouter | None, now: float,
                        pick.topic if pick else None)
 
 
+def request_download(path: Path, runner=subprocess.run) -> None:
+    """Ask iCloud to download ``path`` (file or folder); never raises."""
+    try:
+        runner(["/usr/bin/brctl", "download", str(path)], capture_output=True, timeout=30)
+    except (OSError, subprocess.SubprocessError):
+        pass  # no brctl or a slow daemon: the next run asks again
+
+
 def process_dir(
     directory: Path,
     rules: list[Rule],
@@ -845,6 +854,13 @@ def process_dir(
             if not dry_run:
                 _log(log_path, "ERROR", child, exc.dest)
         except OSError as exc:
+            if exc.errno == errno.EDEADLK and not dry_run:
+                # An iCloud file evicted to the cloud (a "dataless" placeholder)
+                # cannot leave its synced folder until it is downloaded. Ask for
+                # it; the sweep moves it once it is local.
+                request_download(child)
+                print(f"WAIT   {child}: in iCloud only, downloading it first")
+                continue
             # One unreadable / vanished / locked file must not abort the pass:
             # the sweep is the safety net for everything else in this folder.
             print(f"ERROR  {child}: {exc}", file=sys.stderr)

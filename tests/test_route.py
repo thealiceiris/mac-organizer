@@ -336,6 +336,46 @@ def test_process_dir_survives_a_file_that_vanishes(tmp_path, make_file, monkeypa
     assert error_lines[0].endswith(f"{tmp_path}/Downloads/b.png -> {tmp_path}/Media/Images/b.png")
 
 
+def test_process_dir_downloads_an_icloud_placeholder_instead_of_failing(
+        tmp_path, make_file, monkeypatch, capsys):
+    """macOS refuses (EDEADLK) to move a file iCloud evicted; ask for it, retry later."""
+    import errno
+    monkeypatch.setenv("HOME", str(tmp_path))
+    make_file(tmp_path / "Downloads" / "a.png", content="a")
+    make_file(tmp_path / "Downloads" / "b.png", content="b")
+    rules_file = tmp_path / "rules.toml"
+    _write_rules(rules_file, tmp_path)
+    rules = route.load_rules(rules_file)
+    log = tmp_path / "state/actions.log"
+    real_move, asked = route.move_no_clobber, []
+
+    def evicted(src, dst):
+        if src.name == "a.png":
+            raise OSError(errno.EDEADLK, "Resource deadlock avoided", str(src))
+        return real_move(src, dst)
+
+    monkeypatch.setattr(route, "move_no_clobber", evicted)
+    monkeypatch.setattr(route, "request_download", asked.append)
+
+    done = route.process_dir(tmp_path / "Downloads", rules, time.time(), False, log)
+
+    assert [a.src.name for a in done] == ["b.png"]
+    assert asked == [tmp_path / "Downloads" / "a.png"]
+    assert (tmp_path / "Downloads/a.png").exists()  # left for the next run
+    assert "ERROR" not in log.read_text() and "ERROR" not in capsys.readouterr().err
+
+
+def test_request_download_never_raises():
+    calls = []
+    route.request_download(Path("/x/y.png"), runner=lambda cmd, **kw: calls.append(cmd))
+    assert calls == [["/usr/bin/brctl", "download", "/x/y.png"]]
+
+    def boom(cmd, **kw):
+        raise FileNotFoundError(cmd[0])
+
+    route.request_download(Path("/x/y.png"), runner=boom)
+
+
 def test_process_dir_survives_an_unwritable_destination(tmp_path, make_file, monkeypatch):
     """I2: a PermissionError on one file must not abort the pass either."""
     monkeypatch.setenv("HOME", str(tmp_path))
