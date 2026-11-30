@@ -2,6 +2,7 @@ import plistlib
 import subprocess
 from pathlib import Path
 
+import route
 import setup
 
 
@@ -29,12 +30,12 @@ def test_detect_screenshot_dir_falls_back_to_desktop(monkeypatch, tmp_path):
     assert setup.detect_screenshot_dir(runner=fake_run) == tmp_path / "Desktop"
 
 
-def test_make_dirs_creates_everything(monkeypatch, tmp_path):
+def test_make_dirs_creates_only_state_and_keys(monkeypatch, tmp_path):
     monkeypatch.setenv("HOME", str(tmp_path))
-    setup.make_dirs()
-    for entry in setup.DIRS_TO_CREATE:
-        assert Path(entry).expanduser().is_dir()
+    setup.make_dirs({tmp_path / "Media/Images", tmp_path / "Documents/Keys"})
     assert setup.state_dir().is_dir()
+    assert (tmp_path / "Documents/Keys").stat().st_mode & 0o777 == 0o700
+    assert not (tmp_path / "Media").exists()  # made by the first move into it
 
 
 def test_write_rules_substitutes_and_respects_existing(tmp_path):
@@ -136,12 +137,71 @@ def test_copy_vault_template_copies_new_files(tmp_path):
     assert (dest / ".obsidian/app.json").read_text() == "{}"
 
 
-def test_setup_creates_keys_dir_mode_700(monkeypatch, tmp_path):
+def _rules(tmp_path, local=""):
+    (tmp_path / "rules.toml").write_text(
+        (setup.REPO / "rules.default.toml").read_text().replace("@@SCREENSHOT_DIR@@", "~/Desktop"))
+    (tmp_path / "rules.local.toml").write_text(local)
+    return route.load_config(tmp_path / "rules.toml", tmp_path / "rules.local.toml").rules
+
+
+def test_live_dests_default_rules_feed_inbox_notes_and_keys(monkeypatch, tmp_path):
     monkeypatch.setenv("HOME", str(tmp_path))
-    setup.make_dirs()
-    assert (tmp_path / "Documents/Keys").stat().st_mode & 0o777 == 0o700
-    assert (tmp_path / "Media/Audio").is_dir()
-    assert (tmp_path / "Media/Video").is_dir()
+    dests = setup.live_dests(_rules(tmp_path), tmp_path / "Desktop")
+    for d in ("Inbox", "Notes/00-Inbox", "Documents/Keys", "Documents/Misc", "Media/Images"):
+        assert tmp_path / d in dests, d
+
+
+def test_live_dests_skip_rules_hidden_by_local_overrides(monkeypatch, tmp_path):
+    """Local rules that catch everything first leave Inbox, Notes and Media unused."""
+    monkeypatch.setenv("HOME", str(tmp_path))
+    local = """
+[[rule]]
+source = "~/Desktop"
+action = "move"
+dest = "~/Downloads"
+min_age_seconds = 60
+
+[[rule]]
+source = "~/Desktop"
+kind = "dir"
+action = "skip"
+
+[[rule]]
+source = "~/Downloads"
+ext = ["pem"]
+action = "move"
+dest = "~/Projects/Keys"
+
+[[rule]]
+source = "~/Downloads"
+kind = "dir"
+action = "skip"
+
+[[rule]]
+source = "~/Downloads"
+action = "move"
+dest = "~/Projects/Misc"
+"""
+    dests = setup.live_dests(_rules(tmp_path, local), tmp_path / "Desktop")
+    # young screenshots (under 60s) still hit the shipped rule; made only when one arrives
+    assert dests == {tmp_path / "Downloads", tmp_path / "Projects/Keys", tmp_path / "Projects/Misc",
+                     tmp_path / "Media/Screenshots"}
+
+
+def test_live_dests_watch_an_existing_inbox(monkeypatch, tmp_path):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    (tmp_path / "Inbox").mkdir()
+    local = '[[rule]]\nsource = "~/Desktop"\naction = "move"\ndest = "~/Downloads"\nmin_age_seconds = 60\n'
+    assert tmp_path / "Notes/00-Inbox" in setup.live_dests(_rules(tmp_path, local), tmp_path / "Desktop")
+
+
+def test_install_agents_without_inbox(monkeypatch, tmp_path):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    written = setup.install_agents("/usr/bin/python3", tmp_path / "repo/route.py",
+                                   tmp_path / "Desktop", inbox=False)
+    labels = {plistlib.loads(p.read_bytes())["Label"] for p in written}
+    assert labels == set(setup.agent_labels(tmp_path / "Desktop", inbox=False))
+    assert f"{setup.LABEL_PREFIX}.inbox" not in labels and len(written) == 3
 
 
 def test_migrate_rules_backs_up_v1_file(tmp_path):
@@ -169,13 +229,6 @@ def test_write_local_rules_never_overwrites(tmp_path):
     out.write_text("mine\n")
     assert setup.write_local_rules(template, out) is False
     assert out.read_text() == "mine\n"
-
-
-def test_setup_no_longer_creates_documents_inbox(monkeypatch, tmp_path):
-    monkeypatch.setenv("HOME", str(tmp_path))
-    setup.make_dirs()
-    assert not (tmp_path / "Documents/Inbox").exists()
-    assert (tmp_path / "Documents/Misc").is_dir()
 
 
 def test_documents_is_empty_ignores_own_folders(tmp_path):

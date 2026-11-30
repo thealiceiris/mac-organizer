@@ -50,15 +50,20 @@ cd ~/.mac-organizer
    (before anything is set up; a missing tool never stops the install).
    (launchd's `PATH` lacks Homebrew, so the check also looks in
    `/opt/homebrew/bin` and `/usr/local/bin`.)
-2. Runs `setup.py`, which creates `~/Inbox`, `~/Media/Images`,
-   `~/Media/Screenshots`, `~/Documents/Misc`, `~/Downloads/Installers`, and
-   the state directory; detects your screenshot location; generates
-   `rules.toml` and a personal `rules.local.toml`; installs the `launchd`
-   agents (one per watched folder plus a 10-minute sweep — five, or four when
-   your screenshots already land in a watched folder) and builds
+2. Runs `setup.py`, which creates the state directory; detects your
+   screenshot location; generates `rules.toml` and a personal
+   `rules.local.toml`; installs the `launchd`
+   agents (one per watched folder plus a 10-minute sweep) and builds
    `~/Applications/Folder Suggestions.app` (`setup.py --agents`) — only when you
    said yes to loading the sorter, or were not asked; and copies the Obsidian vault template to `~/Notes`
-   (never overwriting existing files).
+   (never overwriting existing files) if a rule files into `~/Notes`.
+   Destination folders (`~/Media/...`, `~/Documents/Misc`, ...) are made by
+   the first move into them, so a folder your rules never use never appears.
+   The exception is a destination named `Keys`, made up front with
+   permissions 700. Only rules that can fire count: a rule hidden behind an
+   earlier, broader rule for the same folder (e.g. a catch-all in
+   `rules.local.toml`) is ignored. `~/Inbox` is watched only if such a rule
+   feeds it or it already exists.
 3. Loads the agents with `launchctl`.
 4. Prints a dry-run preview of what the router would do right now (smart-sort
    items show as `SMART? <file> (model decides; fallback ...)`: the preview
@@ -342,7 +347,8 @@ reported when the rules load (naming the rule) and nothing is moved.
 Changing the filters or the `dest` of a rule needs no restart — the next run
 picks up the changes. **Adding a rule with a new `source` folder does need
 `./install.sh` re-run**: the agents watch a fixed set of folders
-(`~/Downloads`, `~/Desktop`, `~/Inbox`, and your screenshot folder), so a
+(`~/Downloads`, `~/Desktop`, your screenshot folder, and `~/Inbox` when a
+rule feeds it or it exists), so a
 folder nothing watches is never visited. `dest` folders may be anywhere under
 your home directory; a destination outside `$HOME` is refused and logged.
 
